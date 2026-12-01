@@ -60,12 +60,31 @@ export type Culture = {
 };
 
 export type InvasiveProcedure = {
+  id: number;
   ds_procedimento: string;
   dt_inicio: string;
   dt_fim?: string;
   dias_permanencia: number;
   sn_ativo: string;
   ds_local_instalacao: string;
+};
+
+export type Infection = {
+  id: number;
+  cd_atendimento: string;
+  classificacao: 'IRAS' | 'COMUNITARIA' | 'EM_INVESTIGACAO';
+  topografia: string;
+  situacao: 'SUSPEITA' | 'CONFIRMADA' | 'DESCARTADA' | 'ENCERRADA';
+  data_diagnostico: string;
+  tipo_dispositivo?: 'CVC' | 'VM' | 'CVD' | 'OUTRO';
+  procedimento_invasivo_id?: number;
+  procedimento?: string;
+  procedimento_inicio?: string;
+  microorganismo?: string;
+  observacao?: string;
+  registrado_por: string;
+  criado_em: string;
+  atualizado_em: string;
 };
 
 export type Isolation = {

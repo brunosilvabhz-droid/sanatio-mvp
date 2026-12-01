@@ -254,7 +254,14 @@ def _calculate_snapshot_from_details(
         )
         active_antimicrobials = [course for course in antimicrobial_courses if _is_active(course.get("sn_ativo"))]
         active_invasive = [procedure for procedure in invasive_procedures if not procedure.dt_fim]
-        active_isolations = [isolation for isolation in isolations if _active_until(isolation.sn_ativo, isolation.dt_fim, reference_at)]
+        isolation_cutoff = item.admitted_at - timedelta(days=1) if item.admitted_at else None
+        active_isolations = [
+            isolation for isolation in isolations
+            if _active_until(isolation.sn_ativo, isolation.dt_fim, reference_at)
+            and (not isolation_cutoff or isolation.dt_inicio >= isolation_cutoff)
+            and item.active
+            and not item.discharged_at
+        ]
 
     max_antimicrobial_days = max(
         [(_days_between(antimicrobial.dt_inicio, None, reference_date) if historical else int(antimicrobial.get("dias_uso") or 0)) for antimicrobial in active_antimicrobials]
@@ -781,6 +788,46 @@ def ingest_snapshots(
         isolation.isolamento = item.ds_isolamento
         isolation.data_hora_fim = item.dt_fim
         isolation.ativo = _active_until(item.sn_ativo, item.dt_fim)
+
+    if not historical:
+        received_isolations: dict[str, set[tuple[str, datetime]]] = defaultdict(set)
+        for item in payload.isolations:
+            received_isolations[item.cd_atendimento].add((item.cd_isolamento, item.dt_inicio.replace(tzinfo=None)))
+
+        for patient_item in payload.patients:
+            attendance = db.scalar(
+                select(Atendimento).where(Atendimento.id_origem_atendimento == patient_item.cd_atendimento)
+            )
+            if not attendance:
+                continue
+            records = list(db.scalars(
+                select(IsolamentoAtendimento)
+                .where(IsolamentoAtendimento.atendimento_id == attendance.id)
+                .order_by(IsolamentoAtendimento.data_hora_inicio.desc(), IsolamentoAtendimento.id.desc())
+            ))
+            newest_by_type: dict[str, IsolamentoAtendimento] = {}
+            admitted_cutoff = attendance.data_hora_entrada - timedelta(days=1) if attendance.data_hora_entrada else None
+            received_keys = received_isolations.get(patient_item.cd_atendimento, set())
+            reconciliation_at = payload.data_referencia or datetime.now(timezone.utc)
+            for record in records:
+                key = (record.id_origem_isolamento, record.data_hora_inicio.replace(tzinfo=None))
+                newer = newest_by_type.get(record.id_origem_isolamento)
+                invalid_period = bool(admitted_cutoff and record.data_hora_inicio < admitted_cutoff)
+                discharged = not attendance.ativo or attendance.data_hora_saida is not None
+                missing_from_source = key not in received_keys
+                duplicate_type = newer is not None
+                if discharged or invalid_period or missing_from_source or duplicate_type:
+                    record.ativo = False
+                    if not record.data_hora_fim:
+                        if discharged and attendance.data_hora_saida:
+                            record.data_hora_fim = max(record.data_hora_inicio, attendance.data_hora_saida)
+                        elif invalid_period and attendance.data_hora_entrada:
+                            record.data_hora_fim = attendance.data_hora_entrada
+                        elif newer:
+                            record.data_hora_fim = newer.data_hora_inicio
+                        else:
+                            record.data_hora_fim = reconciliation_at
+                newest_by_type.setdefault(record.id_origem_isolamento, record)
 
     if not historical:
         for item in payload.patients:

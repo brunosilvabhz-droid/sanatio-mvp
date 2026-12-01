@@ -59,6 +59,7 @@ class Culture(BaseModel):
 
 
 class InvasiveProcedure(BaseModel):
+    id: int
     cd_atendimento: str
     cd_paciente: str
     cd_procedimento: str

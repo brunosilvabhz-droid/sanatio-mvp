@@ -18,6 +18,7 @@ from app.models.clinical import (
     SnapshotAtendimento,
 )
 from app.models.intervention import InterventionRecipient, InterventionRequest
+from app.models.infection import InfectionAtendimento
 from app.models.patient_bed_movement import PatientBedMovement
 from app.models.patient_monitoring_snapshot import PatientMonitoringSnapshot
 from app.models.patient_timeline_note import PatientTimelineNote
@@ -189,6 +190,7 @@ def _culture_to_read(item: CulturaAtendimento, attendance: Atendimento) -> dict:
 
 def _procedure_to_read(item: ProcedimentoInvasivoAtendimento, attendance: Atendimento) -> dict:
     return {
+        "id": item.id,
         "cd_atendimento": attendance.id_origem_atendimento,
         "cd_paciente": attendance.paciente.id_origem_paciente,
         "cd_procedimento": item.id_origem_procedimento,
@@ -316,6 +318,7 @@ def patient_history(identifier: str, db: Session = Depends(get_db), _: User = De
             bed_movements_count = db.scalar(select(func.count(MovimentacaoLeito.id)).where(MovimentacaoLeito.atendimento_id == snapshot.atendimento_id)) or 0
             procedures_count = db.scalar(select(func.count(ProcedimentoInvasivoAtendimento.id)).where(ProcedimentoInvasivoAtendimento.atendimento_id == snapshot.atendimento_id)) or 0
             antimicrobials_count = db.scalar(select(func.count(AntimicrobianoAtendimento.id)).where(AntimicrobianoAtendimento.atendimento_id == snapshot.atendimento_id)) or 0
+            infections_count = db.scalar(select(func.count(InfectionAtendimento.id)).where(InfectionAtendimento.atendimento_id == snapshot.atendimento_id)) or 0
             attendances.append(
                 {
                     "patient": _clinical_snapshot_to_patient(snapshot),
@@ -326,6 +329,7 @@ def patient_history(identifier: str, db: Session = Depends(get_db), _: User = De
                         "antimicrobial_audits": antimicrobial_audits_count,
                         "invasive_procedures": procedures_count,
                         "antimicrobials": antimicrobials_count,
+                        "infections": infections_count,
                         "bed_movements": bed_movements_count,
                     },
                 }
@@ -360,6 +364,7 @@ def patient_history(identifier: str, db: Session = Depends(get_db), _: User = De
                     "antimicrobial_audits": antimicrobial_audits_count,
                     "invasive_procedures": 1 if snapshot.max_invasive_device_days > 0 else 0,
                     "antimicrobials": 1 if snapshot.max_antimicrobial_days > 0 else 0,
+                    "infections": 0,
                     "bed_movements": bed_movements_count,
                 },
             }
@@ -553,6 +558,26 @@ def patient_timeline(cd_atendimento: str, db: Session = Depends(get_db), _: User
                     "status": "ATIVO" if item["sn_ativo"] == "S" else "ENCERRADO",
                     "actor": "Integracao hospitalar",
                     "created_at": item["dt_inicio"],
+                }
+            )
+
+        infections = db.scalars(
+            select(InfectionAtendimento)
+            .options(selectinload(InfectionAtendimento.registrado_por))
+            .where(InfectionAtendimento.atendimento_id == attendance.id)
+        ).all()
+        for item in infections:
+            device = f"; dispositivo: {item.tipo_dispositivo}" if item.tipo_dispositivo else ""
+            microorganism = f"; microrganismo: {item.microorganismo}" if item.microorganismo else ""
+            events.append(
+                {
+                    "id": f"infeccao-{item.id}",
+                    "type": "INFECCAO",
+                    "title": f"{item.classificacao} - {item.topografia}",
+                    "description": f"Situação: {item.situacao}{device}{microorganism}",
+                    "status": item.situacao,
+                    "actor": item.registrado_por.full_name,
+                    "created_at": item.data_diagnostico,
                 }
             )
 

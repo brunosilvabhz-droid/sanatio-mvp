@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.api.routes import admin, alerts, antimicrobial_audits, antimicrobial_products, auth, dashboard, epidemiology, epidemiology_reference, ingestion, interventions, lab_pdf, monitoring, patients, reports, support_tickets
+from app.api.routes import admin, alerts, antimicrobial_audits, antimicrobial_products, auth, dashboard, epidemiology, epidemiology_reference, infections, ingestion, interventions, lab_pdf, monitoring, patients, reports, support_tickets
 from app.core.config import settings
 
 app = FastAPI(
@@ -26,6 +26,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(patients.router)
+app.include_router(infections.router)
 app.include_router(alerts.router)
 app.include_router(antimicrobial_audits.router)
 app.include_router(antimicrobial_products.router)

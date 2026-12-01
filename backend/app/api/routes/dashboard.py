@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -61,13 +63,33 @@ def _positive_culture_attendances(
     return len(attendance_ids)
 
 
+def _active_isolation_attendances(db: Session) -> int:
+    return db.scalar(
+        select(func.count(func.distinct(IsolamentoAtendimento.atendimento_id)))
+        .join(Atendimento, Atendimento.id == IsolamentoAtendimento.atendimento_id)
+        .where(
+            IsolamentoAtendimento.ativo.is_(True),
+            Atendimento.ativo.is_(True),
+            Atendimento.data_hora_saida.is_(None),
+            (Atendimento.data_hora_entrada.is_(None))
+            | (IsolamentoAtendimento.data_hora_inicio >= Atendimento.data_hora_entrada - timedelta(days=1)),
+        )
+    ) or 0
+
+
 @router.get("/isolation-map")
 def isolation_map(db: Session = Depends(get_db)) -> list[dict]:
     rows = db.execute(
         select(IsolamentoAtendimento, Atendimento, Paciente)
         .join(Atendimento, Atendimento.id == IsolamentoAtendimento.atendimento_id)
         .join(Paciente, Paciente.id == Atendimento.paciente_id)
-        .where(IsolamentoAtendimento.ativo.is_(True), Atendimento.ativo.is_(True))
+        .where(
+            IsolamentoAtendimento.ativo.is_(True),
+            Atendimento.ativo.is_(True),
+            Atendimento.data_hora_saida.is_(None),
+            (Atendimento.data_hora_entrada.is_(None))
+            | (IsolamentoAtendimento.data_hora_inicio >= Atendimento.data_hora_entrada - timedelta(days=1)),
+        )
         .order_by(Atendimento.unidade_atual, Atendimento.leito_atual, IsolamentoAtendimento.data_hora_inicio)
     ).all()
     return [
@@ -107,7 +129,7 @@ def summary(db: Session = Depends(get_db)) -> dict:
             "high_risk_patients": len([p for p in snapshot_values if p.status_risco == "alto"]),
             "positive_cultures": positive_cultures,
             "prolonged_antimicrobials": prolonged_antimicrobials,
-            "active_isolations": len([p for p in snapshot_values if p.possui_isolamento_ativo]),
+            "active_isolations": _active_isolation_attendances(db),
         }
 
     snapshots = db.scalars(select(PatientMonitoringSnapshot).order_by(PatientMonitoringSnapshot.collected_at.desc())).all()
@@ -129,7 +151,7 @@ def summary(db: Session = Depends(get_db)) -> dict:
                 len([p for p in snapshot_values if p.has_positive_culture]),
             ),
             "prolonged_antimicrobials": prolonged_antimicrobials,
-            "active_isolations": len([p for p in snapshot_values if p.has_active_isolation]),
+            "active_isolations": _active_isolation_attendances(db),
         }
 
     open_alerts = db.scalar(select(func.count(Alert.id)).where(Alert.status.in_(["ABERTO", "EM_ANALISE"]))) or 0
@@ -141,5 +163,5 @@ def summary(db: Session = Depends(get_db)) -> dict:
         "high_risk_patients": 0,
         "positive_cultures": _positive_culture_attendances(db),
         "prolonged_antimicrobials": 0,
-        "active_isolations": 0,
+        "active_isolations": _active_isolation_attendances(db),
     }

@@ -23,6 +23,7 @@ from app.models.epidemiology_reference import (
 from app.models.hospital_integration import HospitalIntegration
 from app.models.lab_pdf_import import ImportacaoPdfLaboratorio, ResultadoPdfLaboratorio
 from app.models.intervention import InterventionRecipient, InterventionRequest
+from app.models.infection import InfectionAtendimento
 from app.models.monitoring_run import MonitoringRun
 from app.models.monitoring_rule import MonitoringRule
 from app.models.patient_monitoring_snapshot import PatientMonitoringSnapshot
@@ -48,6 +49,7 @@ __all__ = [
     "ImportacaoReferenciaEpidemiologica",
     "InterventionRecipient",
     "InterventionRequest",
+    "InfectionAtendimento",
     "LogAuditoria",
     "MonitoringRun",
     "MonitoringRule",
