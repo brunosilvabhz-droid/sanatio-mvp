@@ -210,7 +210,16 @@ class BenchmarkEpidemiologicoService:
         if unidade:
             stmt = stmt.where(Atendimento.unidade_atual == unidade)
         atendimentos = self.db.scalars(stmt).all()
-        return sum(self._active_days(item.data_hora_entrada, item.data_hora_saida, inicio, fim) for item in atendimentos)
+        return sum(
+            self._active_days(item.data_hora_entrada, item.data_hora_saida, inicio, fim)
+            for item in atendimentos
+            if not (
+                item.data_hora_entrada
+                and item.data_hora_saida
+                and self._normalize_datetime(item.data_hora_entrada).date()
+                == self._normalize_datetime(item.data_hora_saida).date()
+            )
+        )
 
     def _culture_matches(self, culture: CulturaAtendimento, needles: tuple[str, ...]) -> bool:
         searchable = " ".join([culture.exame or "", culture.material or "", culture.microorganismo or "", culture.resultado or ""])
