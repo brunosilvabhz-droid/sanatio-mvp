@@ -40,6 +40,7 @@ class ResultadoPdfLaboratorio(Base):
     situacao: Mapped[str] = mapped_column(String(20), nullable=False)
     atendimento_sugerido_id: Mapped[int | None] = mapped_column(ForeignKey("atendimentos.id"), nullable=True)
     atendimento_id: Mapped[int | None] = mapped_column(ForeignKey("atendimentos.id"), nullable=True, index=True)
+    cd_paciente_urgencia: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     vinculado_por_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     vinculado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     importacao = relationship("ImportacaoPdfLaboratorio", back_populates="resultados")

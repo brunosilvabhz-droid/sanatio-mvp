@@ -4,7 +4,7 @@ from pathlib import PurePath
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -26,6 +26,11 @@ def require_lab_user(user: User = Depends(get_current_user)) -> User:
 class LinkRequest(BaseModel):
     cd_atendimento: str
     confirmar_sem_os: bool = False
+
+
+class PatientLinkRequest(BaseModel):
+    cd_paciente: str
+    confirmar_identidade: bool = False
 
 
 def _candidate_attendances(db: Session, os_pedido: str) -> list[Atendimento]:
@@ -59,6 +64,7 @@ def _row_read(row: ResultadoPdfLaboratorio, user: User, db: Session) -> dict:
         "situacao": row.situacao,
         "cd_atendimento_sugerido": suggested.id_origem_atendimento if suggested else None,
         "cd_atendimento": linked.id_origem_atendimento if linked else None,
+        "cd_paciente_urgencia": row.cd_paciente_urgencia,
     }
 
 
@@ -81,6 +87,7 @@ async def import_pdf(
             suggestions = db.scalars(select(ResultadoPdfLaboratorio).where(
                 ResultadoPdfLaboratorio.importacao_id == existing.id,
                 ResultadoPdfLaboratorio.atendimento_id.is_(None),
+                ResultadoPdfLaboratorio.cd_paciente_urgencia.is_(None),
                 ResultadoPdfLaboratorio.atendimento_sugerido_id.is_not(None),
             )).all()
             return {
@@ -133,7 +140,7 @@ def list_results(import_id: int, db: Session = Depends(get_db), user: User = Dep
     response = []
     for row in rows:
         item = _row_read(row, user, db)
-        if not row.atendimento_id and not row.atendimento_sugerido_id:
+        if not row.atendimento_id and not row.cd_paciente_urgencia and not row.atendimento_sugerido_id:
             candidates = _candidate_attendances(db, row.os_pedido)
             if len(candidates) == 1:
                 item["cd_atendimento_sugerido"] = candidates[0].id_origem_atendimento
@@ -151,6 +158,7 @@ def confirm_suggestions(import_id: int, db: Session = Depends(get_db), user: Use
     rows = db.scalars(select(ResultadoPdfLaboratorio).where(
         ResultadoPdfLaboratorio.importacao_id == import_id,
         ResultadoPdfLaboratorio.atendimento_id.is_(None),
+        ResultadoPdfLaboratorio.cd_paciente_urgencia.is_(None),
     )).all()
     linked = 0
     for row in rows:
@@ -176,6 +184,7 @@ def validate_import(import_id: int, db: Session = Depends(get_db), user: User = 
     unresolved = db.scalar(select(ResultadoPdfLaboratorio).where(
         ResultadoPdfLaboratorio.importacao_id == import_id,
         ResultadoPdfLaboratorio.atendimento_id.is_(None),
+        ResultadoPdfLaboratorio.cd_paciente_urgencia.is_(None),
     ).limit(1))
     if unresolved:
         raise HTTPException(status_code=422, detail="Vincule todos os resultados antes de validar a carga")
@@ -216,6 +225,26 @@ def link_result(result_id: int, payload: LinkRequest, db: Session = Depends(get_
     if not candidates and not payload.confirmar_sem_os:
         raise HTTPException(status_code=422, detail="A OS não foi localizada no SOUL; confirme explicitamente o vínculo manual")
     row.atendimento_id = attendance.id
+    row.cd_paciente_urgencia = None
+    row.vinculado_por_id = user.id
+    row.vinculado_em = datetime.now(timezone.utc)
+    db.commit()
+    return _row_read(row, user, db)
+
+
+@router.post("/results/{result_id}/link-patient")
+def link_patient(result_id: int, payload: PatientLinkRequest, db: Session = Depends(get_db), user: User = Depends(require_lab_user)) -> dict:
+    row = db.get(ResultadoPdfLaboratorio, result_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Resultado não encontrado")
+    if row.importacao.status != "PENDENTE" or row.atendimento_id:
+        raise HTTPException(status_code=409, detail="Resultado indisponível para vínculo direto")
+    code = payload.cd_paciente.strip()
+    if not payload.confirmar_identidade or not code.isascii() or not code.isdecimal() or len(code) > 80:
+        raise HTTPException(status_code=422, detail="Informe o código do paciente no SOUL e confirme a identidade")
+    if _candidate_attendances(db, row.os_pedido):
+        raise HTTPException(status_code=422, detail="A OS possui atendimento no SOUL. Use o vínculo por atendimento")
+    row.cd_paciente_urgencia = code
     row.vinculado_por_id = user.id
     row.vinculado_em = datetime.now(timezone.utc)
     db.commit()
@@ -230,7 +259,7 @@ def discard_result(result_id: int, db: Session = Depends(get_db), _: User = Depe
     batch = row.importacao
     if batch.status != "PENDENTE":
         raise HTTPException(status_code=409, detail="A carga não está pendente")
-    if row.atendimento_id:
+    if row.atendimento_id or row.cd_paciente_urgencia:
         raise HTTPException(status_code=409, detail="Desvincule o atendimento antes de remover um resultado já confirmado")
     db.delete(row)
     batch.total_resultados = max(batch.total_resultados - 1, 0)
@@ -246,7 +275,13 @@ def patient_results(cd_atendimento: str, db: Session = Depends(get_db), user: Us
     rows = db.scalars(
         select(ResultadoPdfLaboratorio)
         .join(ImportacaoPdfLaboratorio, ImportacaoPdfLaboratorio.id == ResultadoPdfLaboratorio.importacao_id)
-        .where(ResultadoPdfLaboratorio.atendimento_id == attendance.id, ImportacaoPdfLaboratorio.status == "VALIDADA")
+        .where(
+            or_(
+                ResultadoPdfLaboratorio.atendimento_id == attendance.id,
+                ResultadoPdfLaboratorio.cd_paciente_urgencia == attendance.paciente.id_origem_paciente,
+            ),
+            ImportacaoPdfLaboratorio.status == "VALIDADA",
+        )
         .order_by(ResultadoPdfLaboratorio.data_resultado.desc())
     ).all()
     return [_row_read(row, user, db) for row in rows]
