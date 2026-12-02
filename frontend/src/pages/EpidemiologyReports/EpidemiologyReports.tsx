@@ -3,7 +3,7 @@ import MedicationIcon from '@mui/icons-material/Medication';
 import PeopleIcon from '@mui/icons-material/People';
 import TodayIcon from '@mui/icons-material/Today';
 import {
-  Alert, Box, Chip, CircularProgress, Grid, Paper, Stack, Table, TableBody,
+  Alert, Box, Chip, CircularProgress, Grid, MenuItem, Paper, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography
 } from '@mui/material';
 import { Fragment, ReactNode, useEffect, useState } from 'react';
@@ -33,13 +33,27 @@ export default function EpidemiologyReports() {
   const [summary, setSummary] = useState({ totalDays: 0, patientDays: 0, therapyDuration: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [unit, setUnit] = useState('');
+  const [units, setUnits] = useState<string[]>([]);
+  const [unitsError, setUnitsError] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.get<string[]>('/epidemiology/units')
+      .then(({ data }) => { if (active) setUnits(data); })
+      .catch(() => { if (active) setUnitsError(true); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
+    setConsumptionRows([]);
+    setPathogenCards([]);
+    setSummary({ totalDays: 0, patientDays: 0, therapyDuration: 0 });
 
-    api.get('/epidemiology/summary', { params: { periodo } })
+    api.get('/epidemiology/summary', { params: { periodo, unidade: unit || undefined } })
       .then(({ data }) => {
         if (!active) return;
         setConsumptionRows(data.consumptionRows || []);
@@ -58,7 +72,7 @@ export default function EpidemiologyReports() {
       });
 
     return () => { active = false; };
-  }, [periodo]);
+  }, [periodo, unit]);
 
   const totalDays = summary.totalDays || consumptionRows.reduce((sum, row) => sum + row.days, 0);
   const therapyDuration = summary.therapyDuration || (consumptionRows.length ? totalDays / consumptionRows.length : 0);
@@ -83,14 +97,17 @@ export default function EpidemiologyReports() {
             InputLabelProps={{ shrink: true }}
             sx={{ width: { xs: '100%', sm: 190 } }}
           />
-          <Typography variant="body2" color="text.secondary">
-            Os indicadores são recalculados automaticamente ao alterar o período.
-          </Typography>
+          <TextField select label="Setor atual ou último registrado" size="small" value={unit}
+            onChange={(event) => setUnit(event.target.value)} sx={{ width: { xs: '100%', sm: 270 } }}>
+            <MenuItem value="">Todos os setores</MenuItem>
+            {units.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
+          </TextField>
           {loading && <CircularProgress size={22} sx={{ ml: { sm: 'auto' } }} />}
         </Stack>
       </Paper>
 
       {error && <Alert severity="error">{error}</Alert>}
+      {unitsError && <Alert severity="warning">Não foi possível carregar a lista de setores.</Alert>}
 
       <Grid container spacing={2}>
         <Grid item xs={12} sm={6} lg={4}>

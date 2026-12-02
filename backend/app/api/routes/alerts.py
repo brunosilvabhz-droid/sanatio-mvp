@@ -8,11 +8,24 @@ from sqlalchemy.orm import Session, selectinload
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models.alert import Alert, AlertAction
+from app.models.clinical import Atendimento
 from app.models.user import User
 from app.schemas.alert import AlertActionCreate, AlertActionRead, AlertActionReportRead, AlertRead, AlertStatusUpdate
 from app.services import alert_service
 
 router = APIRouter(prefix="/alerts", tags=["Alertas"])
+
+
+def current_inpatient_alert():
+    return (
+        select(Atendimento.id)
+        .where(
+            Atendimento.id_origem_atendimento == Alert.cd_atendimento,
+            Atendimento.ativo.is_(True),
+            Atendimento.data_hora_saida.is_(None),
+        )
+        .exists()
+    )
 
 
 def _alert_actions_report_rows(
@@ -74,6 +87,7 @@ def list_alerts(
     paciente: str | None = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
+    internados: bool = False,
 ) -> list[Alert]:
     stmt = (
         select(Alert)
@@ -90,6 +104,8 @@ def list_alerts(
         stmt = stmt.where(Alert.cd_atendimento.ilike(f"%{atendimento}%"))
     if paciente:
         stmt = stmt.where(Alert.cd_paciente.ilike(f"%{paciente}%"))
+    if internados:
+        stmt = stmt.where(current_inpatient_alert())
     return list(db.scalars(stmt))
 
 

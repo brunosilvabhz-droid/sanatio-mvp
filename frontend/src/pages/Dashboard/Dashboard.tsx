@@ -58,7 +58,7 @@ export default function Dashboard() {
     const [summaryResponse, patientsResponse, alertsResponse, isolationResponse, deviceResponse] = await Promise.allSettled([
       api.get('/dashboard/summary'),
       api.get('/patients'),
-      api.get('/alerts'),
+      api.get('/alerts', { params: { internados: true } }),
       api.get('/dashboard/isolation-map'),
       api.get('/epidemiology/device-usage')
     ]);
@@ -75,6 +75,24 @@ export default function Dashboard() {
 
   useEffect(() => {
     load();
+    const controller = new AbortController();
+    let refreshing = false;
+    const interval = window.setInterval(async () => {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
+      try {
+        const { data } = await api.get<IsolationMapItem[]>('/dashboard/isolation-map', { signal: controller.signal });
+        if (!controller.signal.aborted) setIsolationMap(data);
+      } catch {
+        // Keep the last successful map until the next refresh.
+      } finally {
+        refreshing = false;
+      }
+    }, 60_000);
+    return () => {
+      window.clearInterval(interval);
+      controller.abort();
+    };
   }, []);
 
   const riskData = useMemo(() => {

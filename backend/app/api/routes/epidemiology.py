@@ -120,6 +120,12 @@ def _resistance_group(microorganism: str | None) -> str | None:
     return microorganism
 
 
+@router.get("/units", response_model=list[str])
+def units(db: Session = Depends(get_db), _: User = Depends(get_current_user)) -> list[str]:
+    unit = Atendimento.unidade_atual
+    return list(db.scalars(select(unit).where(unit.is_not(None), func.trim(unit) != "").distinct().order_by(unit)))
+
+
 @router.get("/summary")
 def summary(
     periodo: str = Query(default_factory=lambda: date.today().strftime("%Y-%m"), pattern=r"^\d{4}-\d{2}$"),
@@ -195,7 +201,7 @@ def summary(
     ]
 
     consumption.sort(key=lambda item: item["days"], reverse=True)
-    patient_days = BenchmarkEpidemiologicoService(db).patient_days(start, end)
+    patient_days = BenchmarkEpidemiologicoService(db).patient_days(start, end, unidade=unidade)
     return {
         "periodo": periodo,
         "unidade": unidade,

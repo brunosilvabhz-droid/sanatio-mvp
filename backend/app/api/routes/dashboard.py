@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.api.routes.alerts import current_inpatient_alert
 from app.core.database import get_db
 from app.models.alert import Alert
 from app.models.clinical import (
@@ -12,6 +13,7 @@ from app.models.clinical import (
     Atendimento,
     CulturaAtendimento,
     IsolamentoAtendimento,
+    MovimentacaoLeito,
     Paciente,
     SnapshotAtendimento,
 )
@@ -79,10 +81,26 @@ def _active_isolation_attendances(db: Session) -> int:
 
 @router.get("/isolation-map")
 def isolation_map(db: Session = Depends(get_db)) -> list[dict]:
+    latest_movement = (
+        select(MovimentacaoLeito.id)
+        .where(
+            MovimentacaoLeito.atendimento_id == Atendimento.id,
+            MovimentacaoLeito.data_hora_movimentacao <= func.now(),
+            Atendimento.data_hora_entrada.is_(None)
+            | (MovimentacaoLeito.data_hora_movimentacao >= Atendimento.data_hora_entrada),
+        )
+        .order_by(MovimentacaoLeito.data_hora_movimentacao.desc(), MovimentacaoLeito.id.desc())
+        .limit(1)
+        .correlate(Atendimento)
+        .scalar_subquery()
+    )
+    unit = func.coalesce(func.nullif(func.trim(MovimentacaoLeito.unidade_destino), ""), Atendimento.unidade_atual)
+    bed = func.coalesce(func.nullif(func.trim(MovimentacaoLeito.leito_destino), ""), Atendimento.leito_atual)
     rows = db.execute(
-        select(IsolamentoAtendimento, Atendimento, Paciente)
+        select(IsolamentoAtendimento, Atendimento, Paciente, unit, bed)
         .join(Atendimento, Atendimento.id == IsolamentoAtendimento.atendimento_id)
         .join(Paciente, Paciente.id == Atendimento.paciente_id)
+        .outerjoin(MovimentacaoLeito, MovimentacaoLeito.id == latest_movement)
         .where(
             IsolamentoAtendimento.ativo.is_(True),
             Atendimento.ativo.is_(True),
@@ -90,23 +108,27 @@ def isolation_map(db: Session = Depends(get_db)) -> list[dict]:
             (Atendimento.data_hora_entrada.is_(None))
             | (IsolamentoAtendimento.data_hora_inicio >= Atendimento.data_hora_entrada - timedelta(days=1)),
         )
-        .order_by(Atendimento.unidade_atual, Atendimento.leito_atual, IsolamentoAtendimento.data_hora_inicio)
+        .order_by(unit, bed, IsolamentoAtendimento.data_hora_inicio)
     ).all()
     return [
         {
             "cd_atendimento": atendimento.id_origem_atendimento,
             "cd_paciente": paciente.id_origem_paciente,
-            "unidade": atendimento.unidade_atual,
-            "leito": atendimento.leito_atual,
+            "unidade": current_unit,
+            "leito": current_bed,
             "isolamento": isolamento.isolamento,
             "inicio": isolamento.data_hora_inicio,
         }
-        for isolamento, atendimento, paciente in rows
+        for isolamento, atendimento, paciente, current_unit, current_bed in rows
     ]
 
 
 @router.get("/summary")
 def summary(db: Session = Depends(get_db)) -> dict:
+    open_alerts, critical_alerts = db.execute(
+        select(func.count(Alert.id), func.count(Alert.id).filter(Alert.severity == "ALTA"))
+        .where(Alert.status.in_(["ABERTO", "EM_ANALISE"]), current_inpatient_alert())
+    ).one()
     prolonged_antimicrobials = _prolonged_antimicrobial_attendances(db)
     clinical_snapshots = db.scalars(
         select(SnapshotAtendimento)
@@ -120,8 +142,6 @@ def summary(db: Session = Depends(get_db)) -> dict:
     if clinical_latest:
         snapshot_values = list(clinical_latest.values())
         positive_cultures = _positive_culture_attendances(db, snapshot_values)
-        open_alerts = db.scalar(select(func.count(Alert.id)).where(Alert.status.in_(["ABERTO", "EM_ANALISE"]))) or 0
-        critical_alerts = db.scalar(select(func.count(Alert.id)).where(Alert.severity == "ALTA", Alert.status.in_(["ABERTO", "EM_ANALISE"]))) or 0
         return {
             "monitored_patients": len(snapshot_values),
             "open_alerts": open_alerts,
@@ -139,8 +159,6 @@ def summary(db: Session = Depends(get_db)) -> dict:
     if latest:
         snapshot_values = list(latest.values())
         positive_cultures = _positive_culture_attendances(db)
-        open_alerts = db.scalar(select(func.count(Alert.id)).where(Alert.status.in_(["ABERTO", "EM_ANALISE"]))) or 0
-        critical_alerts = db.scalar(select(func.count(Alert.id)).where(Alert.severity == "ALTA", Alert.status.in_(["ABERTO", "EM_ANALISE"]))) or 0
         return {
             "monitored_patients": len(snapshot_values),
             "open_alerts": open_alerts,
@@ -154,8 +172,6 @@ def summary(db: Session = Depends(get_db)) -> dict:
             "active_isolations": _active_isolation_attendances(db),
         }
 
-    open_alerts = db.scalar(select(func.count(Alert.id)).where(Alert.status.in_(["ABERTO", "EM_ANALISE"]))) or 0
-    critical_alerts = db.scalar(select(func.count(Alert.id)).where(Alert.severity == "ALTA", Alert.status.in_(["ABERTO", "EM_ANALISE"]))) or 0
     return {
         "monitored_patients": 0,
         "open_alerts": open_alerts,

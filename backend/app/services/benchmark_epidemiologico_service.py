@@ -194,13 +194,15 @@ class BenchmarkEpidemiologicoService:
                 total += self._active_days(procedure.data_hora_inicio, effective_end(procedure, attendance.data_hora_saida), inicio, fim)
         return total
 
-    def patient_days(self, inicio: datetime, fim: datetime, tipo_unidade: str | None = None) -> int:
+    def patient_days(self, inicio: datetime, fim: datetime, tipo_unidade: str | None = None, *, unidade: str | None = None) -> int:
         stmt = select(Atendimento).where(
                 Atendimento.data_hora_entrada < fim,
                 (Atendimento.data_hora_saida.is_(None)) | (Atendimento.data_hora_saida >= inicio),
             )
         if tipo_unidade:
             stmt = stmt.where(self._unit_condition(tipo_unidade))
+        if unidade:
+            stmt = stmt.where(Atendimento.unidade_atual == unidade)
         atendimentos = self.db.scalars(stmt).all()
         return sum(self._active_days(item.data_hora_entrada, item.data_hora_saida, inicio, fim) for item in atendimentos)
 
