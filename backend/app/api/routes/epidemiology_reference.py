@@ -359,6 +359,16 @@ def benchmark_comparisons(
     return [service.comparar(spec.codigo, periodo, tipo_unidade, uf) for spec in specs]
 
 
+@router.get("/benchmark/device-days")
+def benchmark_device_days(
+    periodo: str = Query(default_factory=_today_period, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    tipo_unidade: str = "UTI_ADULTO",
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict[str, int]:
+    return BenchmarkEpidemiologicoService(db).device_days(periodo, tipo_unidade)
+
+
 @router.get("/establishment-profile", response_model=PerfilEstabelecimentoRead | None)
 def establishment_profile(db: Session = Depends(get_db), _: User = Depends(get_current_user)) -> PerfilEstabelecimento | None:
     return db.scalar(select(PerfilEstabelecimento).order_by(PerfilEstabelecimento.id))

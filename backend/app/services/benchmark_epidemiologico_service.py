@@ -66,6 +66,13 @@ class BenchmarkEpidemiologicoService:
             "historico": self._historico(spec.codigo, periodo, referencia, tipo_unidade),
         }
 
+    def device_days(self, periodo: str, tipo_unidade: str) -> dict[str, int]:
+        inicio, fim = self._periodo(periodo)
+        return {
+            f"{kind.lower()}_dia": self._device_days(inicio, fim, kind, tipo_unidade)
+            for kind in ("CVC", "VM", "CVD")
+        }
+
     def fechamento_anvisa(self, periodo: str, tipo_unidade: str = "UTI_ADULTO") -> dict:
         inicio, fim = self._periodo(periodo)
         paciente_dia = self.patient_days(inicio, fim, tipo_unidade)
@@ -155,15 +162,15 @@ class BenchmarkEpidemiologicoService:
         cultures = self._positive_cultures(inicio, fim, tipo_unidade)
         if codigo == "IPCSL":
             numerador = sum(1 for culture in cultures if self._culture_matches(culture, ("sangue", "hemocultura", "cateter", "corrente sanguinea")))
-            denominador = self._device_days(inicio, fim, ("cvc", "cateter venoso central", "venoso central"), tipo_unidade)
+            denominador = self._device_days(inicio, fim, "CVC", tipo_unidade)
             return numerador, denominador, round((numerador / denominador) * 1000, 2) if denominador else 0.0
         if codigo == "PAV":
             numerador = sum(1 for culture in cultures if self._culture_matches(culture, ("respir", "traque", "pneumo", "pulmao", "secrecao")))
-            denominador = self._device_days(inicio, fim, ("ventil", "vm", "respirador"), tipo_unidade)
+            denominador = self._device_days(inicio, fim, "VM", tipo_unidade)
             return numerador, denominador, round((numerador / denominador) * 1000, 2) if denominador else 0.0
         if codigo == "ITU_CVD":
             numerador = sum(1 for culture in cultures if self._culture_matches(culture, ("urina", "urin", "urocultura")))
-            denominador = self._device_days(inicio, fim, ("cvd", "sonda vesical", "cateter vesical", "demora"), tipo_unidade)
+            denominador = self._device_days(inicio, fim, "CVD", tipo_unidade)
             return numerador, denominador, round((numerador / denominador) * 1000, 2) if denominador else 0.0
         total = len(cultures)
         resistant = sum(1 for culture in cultures if self._culture_matches(culture, ("mrsa", "kpc", "esbl", "carbapenemase", "resistente", "resistencia", "oxacilina", "meticilina", "vancomicina")))
@@ -179,7 +186,7 @@ class BenchmarkEpidemiologicoService:
             stmt = stmt.where(self._unit_condition(tipo_unidade))
         return self.db.scalars(stmt).all()
 
-    def _device_days(self, inicio: datetime, fim: datetime, needles: tuple[str, ...], tipo_unidade: str | None = None) -> int:
+    def _device_days(self, inicio: datetime, fim: datetime, expected_kind: str, tipo_unidade: str | None = None) -> int:
         stmt = select(ProcedimentoInvasivoAtendimento, Atendimento).join(Atendimento, Atendimento.id == ProcedimentoInvasivoAtendimento.atendimento_id).where(
                 ProcedimentoInvasivoAtendimento.data_hora_inicio < fim,
                 (ProcedimentoInvasivoAtendimento.data_hora_fim.is_(None)) | (ProcedimentoInvasivoAtendimento.data_hora_fim >= inicio),
@@ -187,7 +194,6 @@ class BenchmarkEpidemiologicoService:
         if tipo_unidade:
             stmt = stmt.where(self._unit_condition(tipo_unidade))
         procedures = self.db.execute(stmt).all()
-        expected_kind = "CVC" if "cvc" in needles else "VM" if "vm" in needles else "CVD"
         total = 0
         for procedure, attendance in procedures:
             if device_kind(procedure.procedimento, procedure.local_instalacao) == expected_kind:

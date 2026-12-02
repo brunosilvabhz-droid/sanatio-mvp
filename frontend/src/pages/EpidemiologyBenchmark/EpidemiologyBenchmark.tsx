@@ -20,6 +20,12 @@ const unidades = [
   { code: 'UTI_PEDIATRICA', label: 'UTI Pediátrica' },
   { code: 'UTI_NEONATAL', label: 'UTI Neonatal' }
 ];
+const deviceMetrics = [
+  { key: 'cvc_dia', label: 'CVC-dia' },
+  { key: 'vm_dia', label: 'VM-dia' },
+  { key: 'cvd_dia', label: 'CVD-dia' }
+] as const;
+type DeviceDays = Record<(typeof deviceMetrics)[number]['key'], number>;
 
 function currentPeriod() {
   const now = new Date();
@@ -51,6 +57,18 @@ export default function EpidemiologyBenchmark() {
   const [indicador, setIndicador] = useState('');
   const [tipoUnidade, setTipoUnidade] = useState('UTI_ADULTO');
   const [uf, setUf] = useState('MG');
+  const [deviceResult, setDeviceResult] = useState<{ key: string; data: DeviceDays | null } | null>(null);
+  const deviceKey = `${periodo}:${tipoUnidade}`;
+  const currentDevices = deviceResult?.key === deviceKey ? deviceResult : null;
+
+  useEffect(() => {
+    if (!periodo) return;
+    let active = true;
+    api.get<DeviceDays>('/epidemiology/public-references/benchmark/device-days', { params: { periodo, tipo_unidade: tipoUnidade } })
+      .then(({ data }) => { if (active) setDeviceResult({ key: deviceKey, data }); })
+      .catch(() => { if (active) setDeviceResult({ key: deviceKey, data: null }); });
+    return () => { active = false; };
+  }, [periodo, tipoUnidade, deviceKey]);
 
   useEffect(() => {
     api.get('/epidemiology/public-references/benchmark/comparisons', { params: { periodo, tipo_unidade: tipoUnidade, uf: uf || undefined, indicador: indicador || undefined } })
@@ -88,6 +106,21 @@ export default function EpidemiologyBenchmark() {
           </TextField>
         </Stack>
       </Paper>
+
+      <Box component="section" aria-label="Dias de dispositivos invasivos" aria-busy={Boolean(periodo && !currentDevices)}>
+        <Typography variant="h6" fontWeight={800} sx={{ mb: 1 }}>Dias de dispositivos invasivos</Typography>
+        {currentDevices && !currentDevices.data && <Alert severity="error" sx={{ mb: 1 }}>Não foi possível carregar os dias de dispositivos.</Alert>}
+        <Grid container spacing={2}>
+          {deviceMetrics.map(({ key, label }) => (
+            <Grid item xs={4} key={key}>
+              <Paper variant="outlined" sx={{ p: { xs: 1, sm: 2 } }}>
+                <Typography variant="body2" color="text.secondary">{label}</Typography>
+                <Typography variant="h6" fontWeight={800}>{numberPt(currentDevices?.data?.[key], 0)}</Typography>
+              </Paper>
+            </Grid>
+          ))}
+        </Grid>
+      </Box>
 
       <Grid container spacing={2}>
         {rows.map((row) => (
