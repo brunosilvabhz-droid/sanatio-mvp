@@ -27,6 +27,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(patients.router)
 app.include_router(infections.router)
+app.include_router(infections.surgery_ingest_router)
 app.include_router(alerts.router)
 app.include_router(antimicrobial_audits.router)
 app.include_router(antimicrobial_products.router)

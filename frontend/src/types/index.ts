@@ -70,6 +70,11 @@ export type InvasiveProcedure = {
 };
 
 export type Infection = {
+  surgery_item_id?: number | null;
+  surgery_procedure?: string | null;
+  surgery_notice?: string | null;
+  surgery_linked_at?: string | null;
+  surgery_linked_by?: string | null;
   id: number;
   cd_atendimento: string;
   classificacao: 'IRAS' | 'COMUNITARIA' | 'EM_INVESTIGACAO';

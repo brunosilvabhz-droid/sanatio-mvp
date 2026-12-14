@@ -47,6 +47,17 @@ type Detail = {
   isolations: Isolation[];
 };
 
+type SurgerySuggestion = {
+  id: number;
+  notice: string;
+  attendance?: string | null;
+  procedure?: string | null;
+  started_at: string;
+  principal: boolean;
+  unit?: string | null;
+  contamination?: string | null;
+};
+
 type AttendanceHistory = {
   patient: Patient;
   summary: {
@@ -85,10 +96,33 @@ export default function PatientDetail() {
   const [editingInfection, setEditingInfection] = useState<Infection | null>(null);
   const [infectionError, setInfectionError] = useState('');
   const [infectionForm, setInfectionForm] = useState(emptyInfectionForm());
+  const [surgeryId, setSurgeryId] = useState('');
+  const [surgeryOptions, setSurgeryOptions] = useState<SurgerySuggestion[]>([]);
+  const [surgeryState, setSurgeryState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const currentUser = useMemo(() => {
     try { return JSON.parse(localStorage.getItem('sanatio_user') || 'null') as User | null; } catch { return null; }
   }, []);
   const canEditInfections = ['ADMIN', 'SCIH', 'INFECTO'].includes(currentUser?.role?.name || '');
+  const infectionAttendance = detail?.patient.cd_atendimento;
+
+  useEffect(() => {
+    setSurgeryOptions([]);
+    setSurgeryState('idle');
+    if (!infectionOpen || infectionForm.topografia !== 'ISC' || !infectionAttendance || !infectionForm.data_diagnostico) return;
+    const controller = new AbortController();
+    setSurgeryState('loading');
+    api.get<SurgerySuggestion[]>(`/patients/${infectionAttendance}/surgery-suggestions`, {
+      params: { diagnosis: new Date(infectionForm.data_diagnostico).toISOString() },
+      signal: controller.signal
+    }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      setSurgeryOptions(data);
+      setSurgeryState('ready');
+    }).catch(() => {
+      if (!controller.signal.aborted) setSurgeryState('error');
+    });
+    return () => controller.abort();
+  }, [infectionOpen, infectionAttendance, infectionForm.topografia, infectionForm.data_diagnostico]);
 
   async function loadHistory() {
     if (!cdAtendimento) return;
@@ -178,6 +212,7 @@ export default function PatientDetail() {
   }
 
   function openInfection(item?: Infection) {
+    setSurgeryId(item?.surgery_item_id ? String(item.surgery_item_id) : '');
     setEditingInfection(item || null);
     setInfectionError('');
     setInfectionForm(item ? {
@@ -198,6 +233,7 @@ export default function PatientDetail() {
     setInfectionError('');
     const payload = {
       ...infectionForm,
+      surgery_item_id: infectionForm.topografia === 'ISC' && surgeryId ? Number(surgeryId) : null,
       data_diagnostico: new Date(infectionForm.data_diagnostico).toISOString(),
       tipo_dispositivo: infectionForm.tipo_dispositivo || null,
       procedimento_invasivo_id: infectionForm.procedimento_invasivo_id ? Number(infectionForm.procedimento_invasivo_id) : null,
@@ -210,7 +246,8 @@ export default function PatientDetail() {
       setInfectionOpen(false);
       await loadHistory();
     } catch (error: any) {
-      setInfectionError(error?.response?.data?.detail || 'Não foi possível salvar o registro.');
+      const detail = error?.response?.data?.detail;
+      setInfectionError(typeof detail === 'string' ? detail : 'Não foi possível salvar o registro.');
     }
   }
 
@@ -364,6 +401,25 @@ export default function PatientDetail() {
             <Grid item xs={12} md={4}><TextField select fullWidth label="Procedimento invasivo" value={infectionForm.procedimento_invasivo_id} onChange={(e) => setInfectionForm({ ...infectionForm, procedimento_invasivo_id: e.target.value })}><MenuItem value="">Nenhum vínculo</MenuItem>{detail.invasive_procedures.map((item) => <MenuItem key={item.id} value={item.id}>{item.ds_procedimento} - {new Date(item.dt_inicio).toLocaleDateString()}</MenuItem>)}</TextField></Grid>
             <Grid item xs={12} md={6}><TextField fullWidth label="Microrganismo" value={infectionForm.microorganismo} onChange={(e) => setInfectionForm({ ...infectionForm, microorganismo: e.target.value })} helperText="Pode ser selecionado a partir das culturas ou informado manualmente" select={microorganisms.length > 0}><MenuItem value="">Não informado</MenuItem>{microorganisms.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}</TextField></Grid>
             <Grid item xs={12}><TextField fullWidth multiline minRows={3} label="Observação clínica" value={infectionForm.observacao} onChange={(e) => setInfectionForm({ ...infectionForm, observacao: e.target.value })} /></Grid>
+            {infectionForm.topografia === 'ISC' && <Grid item xs={12}>
+              <TextField select fullWidth label="Cirurgia associada" value={surgeryId}
+                onChange={(event) => setSurgeryId(event.target.value)}
+                helperText={surgeryState === 'loading' ? 'Buscando cirurgias...' : surgeryState === 'error' ? 'Não foi possível buscar as cirurgias.' : surgeryState === 'ready' && !surgeryOptions.length ? 'Nenhuma cirurgia anterior encontrada nos últimos 365 dias.' : undefined}>
+                <MenuItem value="">Sem associação</MenuItem>
+                {surgeryId && !surgeryOptions.some((item) => String(item.id) === surgeryId) &&
+                  <MenuItem value={surgeryId}>{editingInfection?.surgery_procedure || 'Cirurgia selecionada'}</MenuItem>}
+                {surgeryOptions.map((item) => <MenuItem key={item.id} value={String(item.id)} sx={{ whiteSpace: 'normal' }}>
+                  {item.procedure || 'Procedimento sem descrição'} · {new Date(item.started_at).toLocaleDateString('pt-BR')} · Aviso {item.notice}
+                  {item.attendance ? ` · Atendimento ${item.attendance}` : ''}
+                  {` · ${Math.max(0, Math.floor((new Date(infectionForm.data_diagnostico).getTime() - new Date(item.started_at).getTime()) / 86_400_000))} d antes`}
+                  {item.principal ? ' · Principal' : ''}{item.unit ? ` · ${item.unit}` : ''}
+                  {item.contamination ? ` · ${item.contamination.replace(/_/g, ' ').toLowerCase()}` : ''}
+                </MenuItem>)}
+              </TextField>
+              {editingInfection?.surgery_item_id && editingInfection.surgery_linked_at && <Typography variant="caption" color="text.secondary">
+                Vínculo confirmado por {editingInfection.surgery_linked_by} em {new Date(editingInfection.surgery_linked_at).toLocaleString('pt-BR')}
+              </Typography>}
+            </Grid>}
           </Grid>
         </DialogContent>
         <DialogActions><Button onClick={() => setInfectionOpen(false)}>Cancelar</Button><Button variant="contained" onClick={saveInfection} disabled={!infectionForm.data_diagnostico}>Salvar</Button></DialogActions>
@@ -404,7 +460,7 @@ function InfectionsPanel({ items, canEdit, onAdd, onEdit }: { items: Infection[]
         <Table size="small">
           <TableHead><TableRow><TableCell>Data</TableCell><TableCell>Classificação</TableCell><TableCell>Topografia</TableCell><TableCell>Situação</TableCell><TableCell>Dispositivo</TableCell><TableCell>Procedimento</TableCell><TableCell>Microrganismo</TableCell><TableCell>Responsável</TableCell>{canEdit && <TableCell align="right">Ação</TableCell>}</TableRow></TableHead>
           <TableBody>
-            {items.map((item) => <TableRow key={item.id}><TableCell>{new Date(item.data_diagnostico).toLocaleString()}</TableCell><TableCell>{labelFor(classificationOptions, item.classificacao)}</TableCell><TableCell>{labelFor(topographyOptions, item.topografia)}</TableCell><TableCell><Chip size="small" label={labelFor(statusOptions, item.situacao)} color={item.situacao === 'CONFIRMADA' ? 'error' : item.situacao === 'DESCARTADA' || item.situacao === 'ENCERRADA' ? 'default' : 'warning'} /></TableCell><TableCell>{item.tipo_dispositivo || '-'}</TableCell><TableCell>{item.procedimento || '-'}</TableCell><TableCell>{item.microorganismo || '-'}</TableCell><TableCell>{item.registrado_por}</TableCell>{canEdit && <TableCell align="right"><Tooltip title="Editar registro"><IconButton size="small" onClick={() => onEdit(item)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>}</TableRow>)}
+            {items.map((item) => <TableRow key={item.id}><TableCell>{new Date(item.data_diagnostico).toLocaleString()}</TableCell><TableCell>{labelFor(classificationOptions, item.classificacao)}</TableCell><TableCell>{labelFor(topographyOptions, item.topografia)}</TableCell><TableCell><Chip size="small" label={labelFor(statusOptions, item.situacao)} color={item.situacao === 'CONFIRMADA' ? 'error' : item.situacao === 'DESCARTADA' || item.situacao === 'ENCERRADA' ? 'default' : 'warning'} /></TableCell><TableCell>{item.tipo_dispositivo || '-'}</TableCell><TableCell>{item.surgery_item_id ? `Aviso ${item.surgery_notice} · ${item.surgery_procedure || 'Cirurgia'}` : item.procedimento || '-'}</TableCell><TableCell>{item.microorganismo || '-'}</TableCell><TableCell>{item.registrado_por}</TableCell>{canEdit && <TableCell align="right"><Tooltip title="Editar registro"><IconButton size="small" onClick={() => onEdit(item)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>}</TableRow>)}
             {!items.length && <TableRow><TableCell colSpan={canEdit ? 9 : 8} align="center" sx={{ py: 3, color: 'text.secondary' }}>Nenhuma infecção registrada para este atendimento.</TableCell></TableRow>}
           </TableBody>
         </Table>

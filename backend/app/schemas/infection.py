@@ -17,6 +17,7 @@ DEVICE_BY_TOPOGRAPHY = {"IPCSL": "CVC", "PAV": "VM", "ITU_ASSOCIADA_CVD": "CVD"}
 
 
 class InfectionWrite(BaseModel):
+    surgery_item_id: int | None = None
     classificacao: InfectionClassification
     topografia: InfectionTopography
     situacao: InfectionStatus
@@ -35,6 +36,10 @@ class InfectionWrite(BaseModel):
 
 
 class InfectionRead(InfectionWrite):
+    surgery_procedure: str | None = None
+    surgery_notice: str | None = None
+    surgery_linked_at: datetime | None = None
+    surgery_linked_by: str | None = None
     id: int
     cd_atendimento: str
     procedimento: str | None = None

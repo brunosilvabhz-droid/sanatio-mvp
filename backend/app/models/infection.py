@@ -4,6 +4,7 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
+from app.models.surgery import SurgeryItem
 
 
 class InfectionAtendimento(Base):
@@ -27,6 +28,12 @@ class InfectionAtendimento(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
+    surgery_item_id: Mapped[int | None] = mapped_column(ForeignKey("surgery_items.id"))
+    surgery_linked_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    surgery_linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     atendimento = relationship("Atendimento")
     procedimento_invasivo = relationship("ProcedimentoInvasivoAtendimento")
-    registrado_por = relationship("User")
+    registrado_por = relationship("User", foreign_keys=[registrado_por_id])
+    surgery = relationship(SurgeryItem)
+    surgery_linked_by = relationship("User", foreign_keys=[surgery_linked_by_id])
