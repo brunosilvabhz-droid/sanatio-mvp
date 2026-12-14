@@ -1,12 +1,14 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user
+from app.api.routes.reports import _pdf_bytes
 from app.core.database import get_db
 from app.models.clinical import Atendimento, ProcedimentoInvasivoAtendimento
 from app.models.infection import InfectionAtendimento
@@ -17,6 +19,7 @@ from app.schemas.infection import InfectionRead, InfectionWrite
 
 router = APIRouter(prefix="/patients", tags=["Infecções"])
 surgery_ingest_router = APIRouter(tags=["Integracao hospitalar"])
+surgery_router = APIRouter(prefix="/surgery-items", tags=["Cirurgias"])
 EDITOR_ROLES = {"ADMIN", "SCIH", "INFECTO"}
 
 
@@ -57,10 +60,110 @@ def ingest_surgery_items(
 
 
 def _surgery_scope(attendance: Atendimento, user: User):
-    stmt = select(SurgeryItem).where(SurgeryItem.patient == attendance.paciente.id_origem_paciente)
+    return _visible_surgeries(user).where(SurgeryItem.patient == attendance.paciente.id_origem_paciente)
+
+
+def _visible_surgeries(user: User):
+    stmt = select(SurgeryItem)
     if user.role.name != "ADMIN":
         stmt = stmt.where(SurgeryItem.hospital_id.in_([hospital.id for hospital in user.hospitals]))
     return stmt
+
+
+@surgery_router.get("/units")
+def surgery_units(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[str]:
+    _validate_editor(user)
+    return list(db.scalars(
+        _visible_surgeries(user).with_only_columns(SurgeryItem.unit)
+        .where(SurgeryItem.unit.is_not(None), SurgeryItem.unit != "").distinct().order_by(SurgeryItem.unit)
+    ))
+
+
+def _surgery_report_query(inicio: date, fim: date, setor: str | None, potencial: str | None, user: User):
+    _validate_editor(user)
+    if fim < inicio or fim == date.max:
+        raise HTTPException(status_code=422, detail="Período inválido")
+    zone = ZoneInfo("America/Sao_Paulo")
+    stmt = _visible_surgeries(user).where(
+        SurgeryItem.started_at >= datetime.combine(inicio, time.min, zone).astimezone(timezone.utc),
+        SurgeryItem.started_at < datetime.combine(fim + timedelta(days=1), time.min, zone).astimezone(timezone.utc),
+    )
+    if setor:
+        stmt = stmt.where(SurgeryItem.unit == setor)
+    if potencial == "SEM_REGISTRO":
+        stmt = stmt.where(SurgeryItem.contamination.is_(None) | (SurgeryItem.contamination == ""))
+    elif potencial:
+        stmt = stmt.where(SurgeryItem.contamination == potencial)
+    return stmt
+
+
+def _surgery_rows(db: Session, stmt) -> list[dict]:
+    items = db.scalars(stmt).all()
+    links: dict[int, list[dict]] = {}
+    if items:
+        for surgery_id, infection_id, status, diagnosis, attendance in db.execute(
+            select(InfectionAtendimento.surgery_item_id, InfectionAtendimento.id,
+                   InfectionAtendimento.situacao, InfectionAtendimento.data_diagnostico, Atendimento.id_origem_atendimento)
+            .join(Atendimento, Atendimento.id == InfectionAtendimento.atendimento_id)
+            .where(InfectionAtendimento.surgery_item_id.in_([item.id for item in items]))
+            .order_by(InfectionAtendimento.data_diagnostico.desc(), InfectionAtendimento.id.desc())
+        ):
+            links.setdefault(surgery_id, []).append({
+                "id": infection_id, "status": status, "diagnosis": diagnosis, "attendance": attendance,
+            })
+    return [
+        dict({key: getattr(item, key) for key in (
+            "id", "notice", "patient", "attendance", "procedure", "started_at", "principal", "unit", "contamination",
+        )}, infections=links.get(item.id, []))
+        for item in items
+    ]
+
+
+def _surgery_order(stmt):
+    return stmt.order_by(SurgeryItem.started_at.desc(), SurgeryItem.notice, SurgeryItem.principal.desc(), SurgeryItem.id)
+
+
+@surgery_router.get("")
+def list_surgery_items(
+    inicio: date, fim: date, setor: str | None = None, potencial: str | None = None,
+    offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100),
+    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+) -> dict:
+    stmt = _surgery_report_query(inicio, fim, setor, potencial, user)
+    total = db.scalar(stmt.with_only_columns(func.count(SurgeryItem.id))) or 0
+    return {"total": total, "items": _surgery_rows(db, _surgery_order(stmt).offset(offset).limit(limit))}
+
+
+@surgery_router.get("/report.pdf")
+def surgery_report_pdf(
+    inicio: date, fim: date, setor: str | None = None, potencial: str | None = None,
+    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+) -> Response:
+    stmt = _surgery_report_query(inicio, fim, setor, potencial, user)
+    items = _surgery_rows(db, _surgery_order(stmt).limit(5001))
+    if len(items) > 5000:
+        raise HTTPException(status_code=422, detail="Use um período menor ou filtre por setor para exportar até 5.000 itens.")
+    zone = ZoneInfo("America/Sao_Paulo")
+    rows = [{
+        "Data e hora": _aware(item["started_at"]).astimezone(zone).strftime("%d/%m/%Y %H:%M"),
+        "Aviso": item["notice"],
+        "Paciente": item["patient"],
+        "Atendimento": item["attendance"],
+        "Procedimento": item["procedure"],
+        "Principal": "Sim" if item["principal"] else "Não",
+        "Setor": item["unit"],
+        "Potencial": (item["contamination"] or "Sem registro").replace("_", " ").capitalize(),
+        "ISC vinculada": "; ".join(
+            f'{link["status"].capitalize()} ({_aware(link["diagnosis"]).astimezone(zone):%d/%m/%Y})'
+            for link in item["infections"]
+        ) or "Sem vínculo",
+    } for item in items]
+    potential_label = (potencial or "Todos os potenciais").replace("_", " ").capitalize()
+    title = f"Cirurgias | {inicio:%d/%m/%Y} a {fim:%d/%m/%Y} | {setor or 'Todos os setores'} | {potential_label}"
+    return Response(_pdf_bytes(title, rows), media_type="application/pdf", headers={
+        "Content-Disposition": 'attachment; filename="sanatio-cirurgias.pdf"',
+        "Cache-Control": "no-store",
+    })
 
 
 def _aware(value: datetime) -> datetime:

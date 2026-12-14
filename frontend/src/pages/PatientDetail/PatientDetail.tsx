@@ -30,7 +30,7 @@ import {
   Typography
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import InterventionDialog from '../../components/InterventionDialog';
 import PageHeader from '../../components/PageHeader';
@@ -80,7 +80,8 @@ type PatientHistory = {
 export default function PatientDetail() {
   const { cdAtendimento } = useParams();
   const navigate = useNavigate();
-  const [tab, setTab] = useState(0);
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState(() => searchParams.get('tab') === 'infections' ? 5 : 0);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [history, setHistory] = useState<PatientHistory | null>(null);
   const [selectedAttendance, setSelectedAttendance] = useState('');

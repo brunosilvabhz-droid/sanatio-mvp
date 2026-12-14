@@ -8,6 +8,7 @@ import AntimicrobialProducts from '../pages/AntimicrobialProducts/AntimicrobialP
 import AnvisaClosure from '../pages/AnvisaClosure/AnvisaClosure';
 import Dashboard from '../pages/Dashboard/Dashboard';
 import EpidemiologyBenchmark from '../pages/EpidemiologyBenchmark/EpidemiologyBenchmark';
+import SurgerySurveillance from '../pages/SurgerySurveillance/SurgerySurveillance';
 import EpidemiologyReferences from '../pages/EpidemiologyReferences/EpidemiologyReferences';
 import EpidemiologyReports from '../pages/EpidemiologyReports/EpidemiologyReports';
 import EstablishmentProfile from '../pages/EstablishmentProfile/EstablishmentProfile';
@@ -57,6 +58,7 @@ export default function App() {
           <Route path="antimicrobial-products" element={<AntimicrobialProducts />} />
           <Route path="epidemiology-reports" element={<EpidemiologyReports />} />
           <Route path="epidemiology-benchmark" element={<EpidemiologyBenchmark />} />
+          <Route path="surgery-surveillance" element={<SurgerySurveillance />} />
           <Route path="anvisa-closure" element={<AnvisaClosure />} />
           <Route path="epidemiology-references" element={<EpidemiologyReferences />} />
           <Route path="establishment-profile" element={<EstablishmentProfile />} />

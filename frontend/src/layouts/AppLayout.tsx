@@ -62,6 +62,7 @@ const groups = [
     title: 'Análise e controle',
     items: [
       { label: 'Epidemiologia', path: '/epidemiology-reports', icon: <QueryStatsIcon /> },
+      { label: 'Acompanhamento cirúrgico', path: '/surgery-surveillance', icon: <LocalHospitalIcon />, roles: ['ADMIN', 'SCIH', 'INFECTO'] },
       { label: 'Benchmark Epidemiológico', path: '/epidemiology-benchmark', icon: <TravelExploreIcon /> },
       { label: 'Fechamento Anvisa', path: '/anvisa-closure', icon: <FactCheckIcon /> },
       { label: 'Config. alertas', path: '/alert-rules', icon: <RuleIcon /> },
