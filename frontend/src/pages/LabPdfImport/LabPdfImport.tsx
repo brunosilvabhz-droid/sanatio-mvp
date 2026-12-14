@@ -249,7 +249,7 @@ export default function LabPdfImport() {
           <Box sx={{ overflowX: 'auto' }}>
             <Table size="small" sx={{ minWidth: 1100 }}>
               <TableHead><TableRow>
-                <TableCell>OS / página</TableCell><TableCell>Paciente no relatório</TableCell><TableCell>Coleta</TableCell><TableCell>Exame / amostra</TableCell><TableCell>Resultado</TableCell><TableCell>Situação</TableCell><TableCell>Atendimento</TableCell><TableCell />
+                <TableCell>OS / página</TableCell><TableCell>Paciente no relatório</TableCell><TableCell>Coleta</TableCell><TableCell>Exame / amostra</TableCell><TableCell>Resultado</TableCell><TableCell>Situação</TableCell><TableCell>Vínculo</TableCell>
               </TableRow></TableHead>
               <TableBody>{rows.map((row) => (
                 <TableRow key={row.id}>
@@ -259,14 +259,12 @@ export default function LabPdfImport() {
                   <TableCell>{row.exame_amostra}</TableCell>
                   <TableCell>{row.resultado}</TableCell>
                   <TableCell><Chip size="small" label={row.situacao} color={row.situacao === 'POSITIVA' ? 'warning' : 'default'} /></TableCell>
-                  <TableCell sx={{ minWidth: 190 }}>
+                  <TableCell sx={{ width: 225, minWidth: 205 }}>
                     {row.cd_paciente_urgencia ? <Typography variant="body2">Urgência · Paciente {row.cd_paciente_urgencia}</Typography> : <>
                     <TextField size="small" label={row.cd_atendimento_sugerido ? 'Sugerido por OS' : 'Informe atendimento'} value={attendance[row.id] || ''} onChange={(event) => setAttendance({ ...attendance, [row.id]: event.target.value })} fullWidth />
                     {!row.cd_atendimento_sugerido && !row.cd_atendimento && <FormControlLabel control={<Checkbox size="small" checked={Boolean(manual[row.id])} onChange={(event) => setManual({ ...manual, [row.id]: event.target.checked })} />} label="Autorizar vínculo manual sem OS" sx={{ '& .MuiFormControlLabel-label': { fontSize: 11 } }} />}
                     </>}
-                  </TableCell>
-                  <TableCell>
-                    {row.cd_atendimento ? <Button size="small" onClick={() => navigate(`/patients/${row.cd_atendimento}`)}>Paciente</Button> : <Stack spacing={0.5} alignItems="flex-start">
+                    {row.cd_atendimento ? <Button size="small" onClick={() => navigate(`/patients/${row.cd_atendimento}`)}>Paciente</Button> : <Stack spacing={0.5} alignItems="flex-start" sx={{ mt: 0.75 }}>
                       {!row.cd_paciente_urgencia && <Button size="small" disabled={busy || !attendance[row.id]} onClick={() => link(row)}>Vincular</Button>}
                       {(!row.cd_atendimento_sugerido || row.cd_paciente_urgencia) && patientLink?.id !== row.id && <Button size="small" disabled={busy} onClick={() => setPatientLink({ id: row.id, code: row.cd_paciente_urgencia || '', confirmed: false })}>{row.cd_paciente_urgencia ? 'Corrigir vínculo' : 'Vincular paciente de urgência'}</Button>}
                       {patientLink?.id === row.id && <>
